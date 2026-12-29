@@ -1,0 +1,33 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+
+    <!-- Live-tier credentials come from user secrets or the environment, never a tracked file (R-8). -->
+    <UserSecretsId>marqspec-client-finnhub-integrationtests</UserSecretsId>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="coverlet.collector" />
+    <PackageReference Include="FluentAssertions" />
+    <PackageReference Include="Microsoft.Extensions.Configuration" />
+    <PackageReference Include="Microsoft.Extensions.Configuration.EnvironmentVariables" />
+    <PackageReference Include="Microsoft.Extensions.Configuration.UserSecrets" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="xunit" />
+    <PackageReference Include="xunit.runner.visualstudio" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Using Include="Xunit" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\MarqSpec.Client.Finnhub\MarqSpec.Client.Finnhub.csproj" />
+    <!-- Hosted in-process on an ephemeral Kestrel port by FakeFinnhubFixture. -->
+    <ProjectReference Include="..\MarqSpec.Client.Finnhub.FakeServer\MarqSpec.Client.Finnhub.FakeServer.csproj" />
+  </ItemGroup>
+
+</Project>

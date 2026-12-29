@@ -1,0 +1,45 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+
+    <PackageId>MarqSpec.Client.Finnhub</PackageId>
+    <Authors>Adam Marquette</Authors>
+    <Company>Adam Marquette</Company>
+    <Description>A .NET client for Finnhub news REST and equities/indices market data — data-only, no execution.</Description>
+    <PackageTags>Finnhub;News;API;Client;MarketData</PackageTags>
+    <!-- The public copy, where the package is published from (ADR-0008), not the private finnhub-client-internal. -->
+    <RepositoryUrl>https://github.com/adammarquette/MarqSpec.Client.Finnhub</RepositoryUrl>
+    <RepositoryType>git</RepositoryType>
+    <PackageProjectUrl>https://github.com/adammarquette/MarqSpec.Client.Finnhub</PackageProjectUrl>
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <PackageRequireLicenseAcceptance>false</PackageRequireLicenseAcceptance>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <IncludeSymbols>true</IncludeSymbols>
+    <SymbolPackageFormat>snupkg</SymbolPackageFormat>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- The package README is the consumer guide beside the library, as in ProjectX; the root README is the repo's. -->
+    <None Include="README.md" Pack="true" PackagePath="\" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Options, logging and the AddFinnhubClient registration (typed HttpClient clients via IHttpClientFactory). -->
+    <PackageReference Include="Microsoft.Extensions.Http" />
+    <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" />
+    <PackageReference Include="Microsoft.Extensions.Options" />
+    <PackageReference Include="Microsoft.Extensions.Options.ConfigurationExtensions" />
+    <!-- REST transport: Refit endpoint declarations (ADR-0004) behind the standard resilience handler (ADR-0005). -->
+    <PackageReference Include="Microsoft.Extensions.Http.Resilience" />
+    <PackageReference Include="Refit" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- The retry decisions, the Refit interface and the websocket transport's scripted-socket seam are internal;
+         the unit tests exercise them directly. -->
+    <InternalsVisibleTo Include="MarqSpec.Client.Finnhub.Tests" />
+  </ItemGroup>
+
+</Project>

@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <IsPackable>false</IsPackable>
+
+    <!--
+      A test fixture, run in-process by the integration tests (or on its own with `dotnet run`). It is not public
+      surface, so it carries no XML documentation requirement.
+    -->
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!--
+      References the library so the news payload is built from the client's own FinnhubNewsArticle: the fake cannot
+      disagree with the client about that shape. Quote and trade wire shapes are private to the library, so they are
+      written here from Finnhub's documented single-letter fields. The fake can still drift from the real Finnhub;
+      the Live tier is what catches that.
+    -->
+    <ProjectReference Include="..\MarqSpec.Client.Finnhub\MarqSpec.Client.Finnhub.csproj" />
+  </ItemGroup>
+
+</Project>

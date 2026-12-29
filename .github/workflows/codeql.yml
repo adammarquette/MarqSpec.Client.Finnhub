@@ -1,0 +1,52 @@
+name: CodeQL Security Analysis
+
+# Shipped only in the public copy, where code scanning is free (ADR-0008). The private repository has no CodeQL
+# while GitHub Code Security is off there (documentation/agents/platform.md). Adapted from MarqSpec.Client.ProjectX.
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  schedule:
+    # Every Monday at 08:00 UTC, to catch newly published CVEs.
+    - cron: '0 8 * * 1'
+
+permissions:
+  contents: read
+  actions: read  # CodeQL reads workflow run information
+
+jobs:
+  analyze:
+    name: Analyze (csharp)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read  # job-level permissions replace the workflow's, so this is restated
+      security-events: write  # uploads the SARIF results
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # MinVer needs tag history; a shallow clone would make this the one build stamped 0.0.0-alpha.0 (ADR-0001).
+          fetch-depth: 0
+
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@v4
+        with:
+          languages: csharp
+          build-mode: manual
+
+      - uses: actions/setup-dotnet@v6
+        with:
+          # Matching ci.yml, so this analyses the build CI gates.
+          dotnet-version: |
+            10.0.x
+
+      - name: Build
+        run: dotnet build MarqSpec.Client.Finnhub.slnx --configuration Release
+
+      - name: Perform CodeQL analysis
+        uses: github/codeql-action/analyze@v4
+        with:
+          category: '/language:csharp'

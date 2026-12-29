@@ -1,0 +1,3 @@
+# Paths a document cites as an example, not as a file in the repository (scripts/check-docs.py).
+# One per line, `#` comments.
+scripts/foo.sh

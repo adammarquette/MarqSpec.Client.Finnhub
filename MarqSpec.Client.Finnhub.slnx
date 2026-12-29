@@ -1,0 +1,7 @@
+<Solution>
+  <Project Path="MarqSpec.Client.Finnhub.Tests/MarqSpec.Client.Finnhub.Tests.csproj" />
+  <Project Path="MarqSpec.Client.Finnhub.FakeServer/MarqSpec.Client.Finnhub.FakeServer.csproj" />
+  <Project Path="MarqSpec.Client.Finnhub.IntegrationTests/MarqSpec.Client.Finnhub.IntegrationTests.csproj" />
+  <Project Path="MarqSpec.Client.Finnhub/MarqSpec.Client.Finnhub.csproj" />
+  <Project Path="MarqSpec.Client.Finnhub.Samples/MarqSpec.Client.Finnhub.Samples.csproj" />
+</Solution>

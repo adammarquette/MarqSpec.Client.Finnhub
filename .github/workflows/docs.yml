@@ -1,0 +1,26 @@
+# Runs scripts/check-docs.py: fails on any ID cited but defined nowhere and on a project addendum or subfolder
+# AGENTS.md that relaxes a Never overridable rule. The scaffold's lychee link check is left out: ci.yml's `docs`
+# job already fails on a dead relative link (scripts/check-doc-links.sh), so two link checkers would run on
+# every PR (documentation/ci-setup.md). One job, so the required status check stays "Docs check".
+name: Docs
+
+# Runs on every PR, not only Markdown changes, so it can be a required status check.
+on:
+  pull_request:
+  push:
+    branches: [develop, staging, main]   # main, not master: deviation D1
+
+permissions:
+  contents: read
+
+jobs:
+  links:
+    name: Docs check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+
+      # Every cited ID (FR-n, D-n, …) defined once, and links resolved; errors fail the job. Warnings
+      # (unfilled guide comments, citation style) are printed and pass: run it with --strict locally.
+      - name: IDs and citations
+        run: python3 scripts/check-docs.py .

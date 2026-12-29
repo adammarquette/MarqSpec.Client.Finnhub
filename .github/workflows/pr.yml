@@ -1,0 +1,61 @@
+# The process checks every pull request must pass (documentation/engineering-standards.md §10,
+# documentation/ci-setup.md); the .NET gates are in ci.yml. The job name is a required status check on develop.
+name: PR checks
+
+on:
+  pull_request:
+  push:
+    branches: [develop]
+
+permissions:
+  contents: read
+
+# A newer push to a PR cancels that PR's older run. A push to develop never cancels one and is never cancelled:
+# each push is its own group (its commit SHA), because a group holds one running and one pending run and a newly
+# queued run cancels the pending one even with cancel-in-progress false, so three merges close together sharing
+# a group would lose the middle run. Every merge gets a complete run; a failure on develop never hides.
+concurrency:
+  group: pr-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  # The rules no build catches (scripts/check-pr-hygiene.sh): a claimed branch name, the issue link and
+  # Assisted-by: line in the body, no unfolded fixup! commit, no unfilled scaffold placeholder. Pull requests only;
+  # its job name, `PR hygiene`, can be made a required status check (documentation/ci-setup.md §2).
+  hygiene:
+    name: PR hygiene
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read   # the body is read live, so re-running the job after an edit sees the new body
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          fetch-depth: 0   # the PR's commits, for the fixup! and Assisted-by: checks
+
+      - name: Branch name, issue link, Assisted-by line, folded commits, no placeholders
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: bash scripts/check-pr-hygiene.sh
+
+  # This repository's .NET build, format, tests, coverage and pack run in ci.yml, on its root solution
+  # (MarqSpec.Client.Finnhub.slnx; deviations D2 and D3 in documentation/engineering-standards.md). The
+  # scaffold's src/ build job and its check-versions.sh step are left out, so the build is not run twice and
+  # MinVer stays the one source of the version. This job keeps only the process scripts' own tests.
+  script-tests:
+    name: Script tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+
+      - name: The repository scripts' own tests
+        # The failing test is named in an annotation, so the run's summary says which one without opening the log.
+        run: |
+          for t in scripts/tests/*.test.sh; do
+            bash "$t" || { echo "::error::$t failed"; exit 1; }
+          done
