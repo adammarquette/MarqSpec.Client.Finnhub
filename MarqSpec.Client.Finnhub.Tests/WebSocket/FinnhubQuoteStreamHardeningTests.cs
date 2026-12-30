@@ -44,6 +44,26 @@ public class FinnhubQuoteStreamHardeningTests
     }
 
     [Fact]
+    public async Task ReadAsync_ShouldKeepTheReconnectSettingsItStartedWith_WhenTheOptionsChangeAfterwards()
+    {
+        // gh#62: the settings were validated when the stream was built. An edit to the live options object afterwards,
+        // even an invalid one, must not reach a reconnect, where a negative delay would end the read.
+        IOptions<FinnhubOptions> options = Options();
+        using FinnhubQuoteStream stream = Stream([], options, ClosesAtOnce(), Delivers(Trade("SPY", 500m)));
+        options.Value.WebSocketOptions.InitialReconnectDelay = TimeSpan.FromSeconds(-1);
+        options.Value.WebSocketOptions.MaxReconnectDelay = TimeSpan.FromSeconds(-1);
+        options.Value.WebSocketOptions.CloseTimeout = TimeSpan.FromSeconds(-1);
+
+        List<FinnhubTrade> trades = await ReadAsync(stream, count: 1);
+
+        trades.Should().ContainSingle();
+        RetryDelays().Should().Equal(_initial);
+        _logger.Entries.Should().NotContain(
+            entry => entry.Message.Contains("close did not complete"),
+            "the close runs on the close timeout it started with, not the negative one set later");
+    }
+
+    [Fact]
     public async Task ReadAsync_ShouldResetTheBackoff_WhenAConnectionDeliversAFrame()
     {
         // A frame proves the connection worked. The next drop starts again from the initial delay rather than
@@ -137,6 +157,81 @@ public class FinnhubQuoteStreamHardeningTests
         List<FinnhubTrade> trades = await ReadAsync(stream, count: 2);
 
         trades.Select(trade => trade.Price).Should().Equal(500m, 501m);
+    }
+
+    [Fact]
+    public async Task ReadAsync_ShouldDropAndReconnect_WhenAMessagePassesTheCap()
+    {
+        // The cap through the production transport (gh#33): an endless message closes that socket with MessageTooBig,
+        // the stream backs off and reconnects, and the reason says why without carrying the payload.
+        ScriptedWebSocket oversized = new();
+        oversized.Enqueue(System.Text.Encoding.UTF8.GetBytes("payload-that-never-ends"), endOfMessage: false);
+        ScriptedWebSocket healthy = new();
+        healthy.Enqueue(System.Text.Encoding.UTF8.GetBytes(Trade("SPY", 500m)), endOfMessage: true);
+        Queue<IFinnhubWebSocket> script = new(
+        [
+            new ClientWebSocketTransport(oversized, (_, _) => Task.CompletedTask, maxMessageSize: 16),
+            new ClientWebSocketTransport(healthy, (_, _) => Task.CompletedTask, maxMessageSize: 1024),
+        ]);
+        using FinnhubQuoteStream stream = new(
+            () => script.Count > 0 ? script.Dequeue() : new FakeQuoteSocket { StayOpen = true },
+            Options(),
+            _logger,
+            _time);
+        stream.ConnectionStatusChanged += (_, status) =>
+        {
+            lock (_statuses)
+            {
+                _statuses.Add(status);
+            }
+        };
+
+        List<FinnhubTrade> trades = await ReadAsync(stream, count: 1);
+
+        trades.Should().ContainSingle().Which.Price.Should().Be(500m);
+        oversized.Closes.Should().Equal("output:MessageTooBig");
+        FinnhubConnectionStatusChangedEventArgs reconnect = _statuses.First(
+            status => status.Status == FinnhubConnectionStatus.Reconnecting);
+        reconnect.RetryDelay.Should().Be(_initial);
+        reconnect.Reason.Should().Contain("MaxMessageSize").And.NotContain("payload");
+        _logger.Entries.Should().NotContain(entry => entry.Message.Contains("payload"));
+    }
+
+    [Fact]
+    public async Task ReadAsync_ShouldBackOffExponentially_WhenEveryConnectionSendsAnOversizedMessage()
+    {
+        // An oversized message is a drop like any other, so a server that keeps sending one gets the usual growing
+        // backoff, never a tight reconnect loop.
+        Queue<IFinnhubWebSocket> script = new(
+        [
+            Oversized(),
+            Oversized(),
+            new FakeQuoteSocket(1, Trade("SPY", 500m)) { StayOpen = true },
+        ]);
+        using FinnhubQuoteStream stream = new(
+            () => script.Count > 0 ? script.Dequeue() : new FakeQuoteSocket { StayOpen = true },
+            Options(),
+            _logger,
+            _time);
+        stream.ConnectionStatusChanged += (_, status) =>
+        {
+            lock (_statuses)
+            {
+                _statuses.Add(status);
+            }
+        };
+
+        List<FinnhubTrade> trades = await ReadAsync(stream, count: 1);
+
+        trades.Should().ContainSingle();
+        RetryDelays().Should().Equal(_initial, _initial * 2);
+
+        static ClientWebSocketTransport Oversized()
+        {
+            ScriptedWebSocket socket = new();
+            socket.Enqueue(new byte[32], endOfMessage: false);
+            return new ClientWebSocketTransport(socket, (_, _) => Task.CompletedTask, maxMessageSize: 16);
+        }
     }
 
     [Fact]

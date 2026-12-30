@@ -22,8 +22,25 @@ public sealed class WebSocketOptions
     public TimeSpan MaxReconnectDelay { get; set; } = TimeSpan.FromSeconds(30);
 
     /// <summary>
-    /// How long a graceful close waits for the server to acknowledge before the socket is dropped. Must be positive;
-    /// defaults to five seconds.
+    /// How long a graceful close waits for the server to acknowledge before the socket is dropped, and how long the
+    /// <c>MessageTooBig</c> close after an oversized message may take to send. Must be positive; defaults to five
+    /// seconds.
     /// </summary>
     public TimeSpan CloseTimeout { get; set; } = TimeSpan.FromSeconds(5);
+
+    /// <summary>
+    /// The largest websocket message, in bytes, the stream will gather before it gives up on the connection. Must be
+    /// positive; defaults to one mebibyte (1,048,576), far above Finnhub's largest trade frame.
+    /// </summary>
+    /// <remarks>
+    /// A message past the cap is treated as a drop: the transport stops reading, closes the socket with
+    /// <c>MessageTooBig</c>, and the stream reconnects with the usual backoff. The payload is never logged.
+    /// <c>AddFinnhubClient</c> passes these options to each transport. A stream built by hand must pass them to
+    /// <c>ClientWebSocketTransport(WebSocketOptions)</c> itself; one built with <c>new ClientWebSocketTransport()</c>
+    /// gets the 1 MiB default whatever this value says.
+    /// </remarks>
+    public int MaxMessageSize { get; set; } = DefaultMaxMessageSize;
+
+    /// <summary>The default <see cref="MaxMessageSize"/>: one mebibyte.</summary>
+    internal const int DefaultMaxMessageSize = 1024 * 1024;
 }

@@ -22,7 +22,7 @@ MarqSpec.Client.Finnhub
 ├── Api/Models             FinnhubNewsArticle, FinnhubQuote, FinnhubTrade
 ├── Api/Rest               internal: IFinnhubRestApi (Refit), FinnhubJsonContext, FinnhubRest (error mapping)
 ├── Configuration          FinnhubOptions (SectionName "Finnhub", Validate), RetryOptions + the options validator,
-│                          WebSocketOptions (reconnect backoff, close timeout)
+│                          WebSocketOptions (reconnect backoff, close timeout, message cap)
 ├── DependencyInjection    AddFinnhubClient(IConfiguration); internal FinnhubResilience (retry pipeline)
 ├── Exceptions             FinnhubApiException ← FinnhubRateLimitException; FinnhubSubscriptionLimitException
 └── WebSocket              IFinnhubQuoteStream / FinnhubQuoteStream over IFinnhubWebSocket
@@ -64,7 +64,9 @@ not documented, so the fake models it and the live tier checks it; the live run 
 **Trades (R-4).** `FinnhubQuoteStream` subscribes through `IFinnhubWebSocket`. Crossing Finnhub's free-tier
 subscription cap surfaces `FinnhubSubscriptionLimitException`. The default transport is
 `ClientWebSocketTransport`, which gathers a message's bytes across receive chunks and decodes once, so a UTF-8
-character split across chunks survives; tests substitute a stub. A drop, failed connect, failed re-subscribe or
+character split across chunks survives, and stops at `WebSocketOptions.MaxMessageSize`: a longer message closes the
+socket with `MessageTooBig` and counts as a failed receive
+(gh#33); tests substitute a stub. A drop, failed connect, failed re-subscribe or
 failed receive leads to one place: wait out an exponential backoff (`FinnhubOptions.WebSocketOptions`), reconnect,
 re-subscribe the set. `ConnectionStatusChanged` and `ErrorReceived` report it, token redacted. One gate guards
 the socket swap and every send. When the reader stops, the socket gets a close frame. Why:

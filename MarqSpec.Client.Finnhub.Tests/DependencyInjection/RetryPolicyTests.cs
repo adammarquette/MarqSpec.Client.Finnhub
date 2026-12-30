@@ -14,6 +14,10 @@ public class RetryPolicyTests
 {
     private static readonly TimeSpan _maxDelay = TimeSpan.FromSeconds(10);
 
+    // HTTP dates carry whole seconds, so the fixed "now" does too: every date-form wait is then exact (gh#31).
+    private static readonly DateTimeOffset _now = new(2026, 12, 29, 15, 0, 0, TimeSpan.Zero);
+    private static readonly TimeProvider _clock = new FixedClock(_now);
+
     private static HttpResponseMessage Response(HttpStatusCode status, RetryConditionHeaderValue? retryAfter = null)
     {
         HttpResponseMessage response = new(status);
@@ -92,9 +96,30 @@ public class RetryPolicyTests
     public void RetryAfterDelay_ShouldReadADate_AsTheTimeLeftUntilIt()
     {
         using HttpResponseMessage response = Response(
-            HttpStatusCode.TooManyRequests, new RetryConditionHeaderValue(DateTimeOffset.UtcNow.AddSeconds(8)));
+            HttpStatusCode.TooManyRequests, new RetryConditionHeaderValue(_now.AddSeconds(8)));
 
-        FinnhubResilience.RetryAfterDelay(response).Should().BeCloseTo(TimeSpan.FromSeconds(8), TimeSpan.FromSeconds(2));
+        FinnhubResilience.RetryAfterDelay(response, _clock).Should().Be(TimeSpan.FromSeconds(8));
+    }
+
+    [Fact]
+    public void RetryAfterDelay_ShouldBeNull_WhenTheDateIsNow()
+    {
+        using HttpResponseMessage response = Response(
+            HttpStatusCode.TooManyRequests, new RetryConditionHeaderValue(_now));
+
+        FinnhubResilience.RetryAfterDelay(response, _clock).Should().BeNull();
+    }
+
+    [Fact]
+    public void ShouldRetry_ShouldRefuse_WhenADateAsksForOneSecondMoreThanTheCap()
+    {
+        using HttpResponseMessage atCap = Response(
+            HttpStatusCode.TooManyRequests, new RetryConditionHeaderValue(_now + _maxDelay));
+        using HttpResponseMessage overCap = Response(
+            HttpStatusCode.TooManyRequests, new RetryConditionHeaderValue(_now + _maxDelay + TimeSpan.FromSeconds(1)));
+
+        FinnhubResilience.ShouldRetry(null, atCap, _maxDelay, _clock).Should().BeTrue();
+        FinnhubResilience.ShouldRetry(null, overCap, _maxDelay, _clock).Should().BeFalse();
     }
 
     [Fact]
@@ -102,13 +127,19 @@ public class RetryPolicyTests
     {
         using HttpResponseMessage none = Response(HttpStatusCode.TooManyRequests);
         using HttpResponseMessage past = Response(
-            HttpStatusCode.TooManyRequests, new RetryConditionHeaderValue(DateTimeOffset.UtcNow.AddSeconds(-5)));
+            HttpStatusCode.TooManyRequests, new RetryConditionHeaderValue(_now.AddSeconds(-5)));
         using HttpResponseMessage notRateLimited = Response(
             HttpStatusCode.ServiceUnavailable, new RetryConditionHeaderValue(TimeSpan.FromSeconds(3)));
 
         FinnhubResilience.RetryAfterDelay(none).Should().BeNull();
-        FinnhubResilience.RetryAfterDelay(past).Should().BeNull();
+        FinnhubResilience.RetryAfterDelay(past, _clock).Should().BeNull();
         FinnhubResilience.RetryAfterDelay(notRateLimited).Should().Be(TimeSpan.FromSeconds(3),
             "a 503 may carry Retry-After too, and Finnhub's ask is honoured there as well");
+    }
+
+    /// <summary>A clock stopped at one instant.</summary>
+    private sealed class FixedClock(DateTimeOffset now) : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => now;
     }
 }

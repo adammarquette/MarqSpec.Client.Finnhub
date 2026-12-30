@@ -2,7 +2,8 @@
 # Proves scripts/check-pr-hygiene.sh fails a pull request on each rule no build catches — a branch that is
 # not <type>/<id>_<slug>, a body with no issue link or no Assisted-by: line when a commit carries one, an unfolded
 # fixup! commit, an unfilled scaffold placeholder — and passes what the rules allow: a placeholder inside code, a
-# dependabot branch, a release PR, a leftover guide comment (a warning only).
+# dependabot branch, a claude/ branch's name (its body is still checked), a release PR, a leftover guide comment
+# (a warning only).
 #
 # The commits are real, in a throwaway repository made once; each scenario only changes the environment the
 # script reads (GITHUB_HEAD_REF, GITHUB_BASE_REF, PR_BODY or PR_NUMBER, BASE_SHA, HEAD_SHA) or one tracked file.
@@ -71,9 +72,22 @@ lacks 'check-docs.py' 'the wiki checker, which names the token it warns on, is e
 lacks 'ARCHIVED' 'archived material is kept as received'
 
 # --- the branch ------------------------------------------------------------------------------------------------------
-reset; GITHUB_HEAD_REF=claude/vigilant-galileo-u01xeq; run
+reset; GITHUB_HEAD_REF=wip/foo; run
 is_rc 1 'a branch that is not <type>/<id>_<slug> fails'
-has "branch 'claude/vigilant-galileo-u01xeq' is not <type>/<id>_<slug>" 'the failure names the branch and the shape'
+has "branch 'wip/foo' is not <type>/<id>_<slug>" 'the failure names the branch and the shape'
+reset; GITHUB_HEAD_REF=claude/vigilant-galileo-u01xeq; run
+is_rc 0 'a claude/ branch is exempt from the branch-name rule (deviation D7)'
+lacks "is not <type>/<id>_<slug>" 'a claude/ branch gets no branch-name finding'
+reset; GITHUB_HEAD_REF=claude/vigilant-galileo-u01xeq; PR_BODY=$'Does the thing.\n\nAssisted-by: Claude Code (claude-test)'; run
+is_rc 1 'a claude/ branch still needs an issue link'
+has "links no issue: add 'Closes #N'" 'the issue-link check still runs for a claude/ branch'
+reset; GITHUB_HEAD_REF=claude/vigilant-galileo-u01xeq; PR_BODY='Closes #12'; run
+is_rc 1 'a claude/ branch still needs the Assisted-by: line'
+has "has no 'Assisted-by: <tool>' line" 'the Assisted-by: check still runs for a claude/ branch'
+reset; GITHUB_HEAD_REF=claudeish/foo; run
+is_rc 1 'only the claude/ prefix is exempt, not a branch that merely starts with claude'
+reset; GITHUB_HEAD_REF=feature/claude/x; run
+is_rc 1 'claude/ is exempt only at the start of the branch name, not inside it'
 reset; GITHUB_HEAD_REF=bug/7_crash-on-save; run
 is_rc 0 'a bug branch passes'
 reset; GITHUB_HEAD_REF=dependabot/github_actions/actions-checkout-5; PR_BODY='Bumps actions/checkout.'; run
@@ -122,7 +136,7 @@ mv README.keep README.md
 printf 'name: ci\n' > ci.yml
 
 # A suite that silently stops early still prints no failure: hold it to the number of checks it makes.
-EXPECTED_CASES=30
+EXPECTED_CASES=38
 if [ "$((cases + 1))" = "$EXPECTED_CASES" ]; then ok "every case ran ($((cases + 1)) of $EXPECTED_CASES)"
 else bad "every case ran ($((cases + 1)) of $EXPECTED_CASES)"; fi
 

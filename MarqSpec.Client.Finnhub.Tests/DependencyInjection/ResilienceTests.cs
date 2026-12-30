@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Net;
+using System.Net.Http.Headers;
 using FluentAssertions;
 using MarqSpec.Client.Finnhub.Configuration;
 using MarqSpec.Client.Finnhub.DependencyInjection;
@@ -29,20 +30,30 @@ public sealed class ResilienceTests : IDisposable
         Environment.SetEnvironmentVariable("Finnhub__ApiKey", null);
     }
 
-    private static ServiceProvider Provider(ScriptedHandler handler, int maxRetries = 3)
+    private static ServiceProvider Provider(
+        ScriptedHandler handler, int maxRetries = 3, string? totalTimeout = null, TimeProvider? clock = null)
     {
-        IConfiguration configuration = new ConfigurationBuilder()
-            .AddInMemoryCollection(new Dictionary<string, string?>
-            {
-                ["Finnhub:ApiKey"] = "token-not-a-secret",
-                ["Finnhub:BaseUrl"] = "https://finnhub.test/api/v1",
-                ["Finnhub:RetryOptions:MaxRetries"] = maxRetries.ToString(System.Globalization.CultureInfo.InvariantCulture),
-                ["Finnhub:RetryOptions:InitialDelay"] = "00:00:00.001",
-                ["Finnhub:RetryOptions:MaxDelay"] = "00:00:02",
-            })
-            .Build();
+        Dictionary<string, string?> settings = new()
+        {
+            ["Finnhub:ApiKey"] = "token-not-a-secret",
+            ["Finnhub:BaseUrl"] = "https://finnhub.test/api/v1",
+            ["Finnhub:RetryOptions:MaxRetries"] = maxRetries.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            ["Finnhub:RetryOptions:InitialDelay"] = "00:00:00.001",
+            ["Finnhub:RetryOptions:MaxDelay"] = "00:00:02",
+        };
+        if (totalTimeout is not null)
+        {
+            settings["Finnhub:RetryOptions:TotalTimeout"] = totalTimeout;
+        }
+
+        IConfiguration configuration = new ConfigurationBuilder().AddInMemoryCollection(settings).Build();
 
         ServiceCollection services = new();
+        if (clock is not null)
+        {
+            services.AddSingleton(clock);
+        }
+
         services.AddFinnhubClient(configuration);
         services.ConfigureHttpClientDefaults(builder => builder.ConfigurePrimaryHttpMessageHandler(() => handler));
         return services.BuildServiceProvider();
@@ -169,6 +180,47 @@ public sealed class ResilienceTests : IDisposable
         });
     }
 
+    [Theory]
+    [InlineData(nameof(IFinnhubNewsClient))]
+    [InlineData(nameof(IFinnhubMarketDataClient))]
+    public void TotalTimeout_ShouldReachEachClientsResiliencePipeline(string clientName)
+    {
+        using ServiceProvider provider = Provider(
+            new ScriptedHandler(ScriptedHandler.Status(HttpStatusCode.OK)), totalTimeout: "00:00:45");
+
+        Microsoft.Extensions.Http.Resilience.HttpStandardResilienceOptions standard = provider
+            .GetRequiredService<Microsoft.Extensions.Options.IOptionsMonitor<
+                Microsoft.Extensions.Http.Resilience.HttpStandardResilienceOptions>>()
+            .Get($"{clientName}-standard");
+
+        standard.TotalRequestTimeout.Timeout.Should().Be(TimeSpan.FromSeconds(45));
+        standard.AttemptTimeout.Timeout.Should().Be(TimeSpan.FromSeconds(10));
+    }
+
+    [Fact]
+    public async Task News_ShouldReadADateRetryAfter_OnTheHostsClock()
+    {
+        // gh#31: a date-form Retry-After is read against the host's registered TimeProvider. On a clock stopped at
+        // `now`, a date 5 s ahead is over the 2 s MaxDelay, so the 429 surfaces without a retry. Read against the
+        // system clock instead, the same date is long past, so it would be retried and the second answer would win.
+        DateTimeOffset now = new(2026, 12, 29, 15, 0, 0, TimeSpan.Zero);
+        ScriptedHandler handler = new(
+            () =>
+            {
+                HttpResponseMessage response = new(HttpStatusCode.TooManyRequests) { Content = new StringContent("{}") };
+                response.Headers.RetryAfter = new RetryConditionHeaderValue(now.AddSeconds(5));
+                return response;
+            },
+            ScriptedHandler.Status(HttpStatusCode.OK, "[]"));
+        using ServiceProvider provider = Provider(handler, clock: new StoppedClock(now));
+
+        Func<Task> act = () =>
+            provider.GetRequiredService<IFinnhubNewsClient>().GetMarketNewsAsync("general", CancellationToken.None);
+
+        await act.Should().ThrowAsync<FinnhubRateLimitException>();
+        handler.Calls.Should().Be(1, "the wait is over MaxDelay by the host's clock, so it is not retried");
+    }
+
     [Fact]
     public void RetryOptions_ShouldBindFromTheFinnhubSection()
     {
@@ -179,5 +231,11 @@ public sealed class ResilienceTests : IDisposable
         retry.MaxRetries.Should().Be(5);
         retry.InitialDelay.Should().Be(TimeSpan.FromMilliseconds(1));
         retry.MaxDelay.Should().Be(TimeSpan.FromSeconds(2));
+    }
+
+    /// <summary>A clock stopped at one instant.</summary>
+    private sealed class StoppedClock(DateTimeOffset now) : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => now;
     }
 }

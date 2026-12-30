@@ -103,13 +103,14 @@ jobs:
           path: ./TestResults
           retention-days: 7
 
-  # Measured 2026-09-11 on the unit suite: 54.2% line / 59.4% branch. Floor is just under.
+  # Measured 2026-12-29 on the unit suite, with source-generated code left out (coverage.runsettings, gh#31):
+  # 94.2% line / 87.0% branch. The floor leaves about 30 uncovered lines of room for new code before it fails.
   coverage:
     name: coverage
     needs: build-test
     runs-on: ubuntu-latest
     env:
-      MINIMUM_LINE_COVERAGE: 53
+      MINIMUM_LINE_COVERAGE: 90
     steps:
       - uses: actions/download-artifact@v8
         with:

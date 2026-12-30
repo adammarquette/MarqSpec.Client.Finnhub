@@ -80,9 +80,11 @@ failure.
   `FinnhubApiException` or `FinnhubRateLimitException`. ~~trading-copilot's catch blocks need updating.~~
 - A transient failure now costs up to `MaxRetries` resends and up to 30 s before it surfaces. A consumer that
   wants fail-fast sets `MaxRetries` to 1 or builds the clients by hand.
-- New dependency: `Microsoft.Extensions.Http.Resilience` (Polly v8) flows to consumers. It is pinned at 10.11.1,
-  the latest 10.x, because the rest of `Microsoft.Extensions.*` here is on the 10.0.x line for `net10.0`; the
-  11.x release moves with the .NET 11 packages and is a separate upgrade.
+- New dependency: `Microsoft.Extensions.Http.Resilience` (Polly v8) flows to consumers. It is a .NET Platform
+  Extensions package, where Microsoft supports only the latest release, so it tracks that release (11.1.0 as of
+  2026-12-29). In its `net10.0` build its runtime dependencies are all 10.0.x, so it leaves consumers on the
+  10.0.x line with the rest of `Microsoft.Extensions.*` here, which stays on 10.0.x while the target is
+  `net10.0` (gh#66).
 - R-9 and R-10 change: rate limits are typed on every endpoint, and transient faults are retried before they
   surface.
 
@@ -93,6 +95,31 @@ failure.
 This library is developed independently, like the ProjectX client: the owner decided that trading-copilot is not
 this repository's concern (gh#46). The trading-copilot items struck through in this record are not work this repository
 owes; a consumer adopts the change in its own repository. The decision above stands.
+
+### Update 2026-12-29
+
+`MaxDelay` is now checked against the total timeout
+(gh#31). A large `MaxDelay` used to fit the
+options' own checks while the pipeline's fixed 30-second total cut its retries short without a word.
+
+- **Chosen:** the total is exposed as `RetryOptions.TotalTimeout` (default 30 s, the pipeline's default), and
+  start-up fails unless one attempt (the fixed 10 s attempt timeout) plus `MaxDelay` is less than it, naming both
+  values. That is the invariant the defaults were already chosen to keep: at least one retry at the longest wait
+  fits. A host that wants a longer `MaxDelay` raises `TotalTimeout` with it.
+- **The cost:** the chosen rule assumes the failing attempt took its full 10 s. A 429 or 5xx usually answers in
+  milliseconds, so a `MaxDelay` from 20 to 29 s with the default total worked in 0.1.0 in the common case, and is
+  now refused at start. That is a breaking change, accepted before 1.0 because the failure is loud, names both
+  values and takes one setting to fix. A rule that never refuses a working setup would instead refuse, at run
+  time, a `Retry-After` that cannot fit the time left, surfacing `FinnhubRateLimitException` as a wait over
+  `MaxDelay` already does; that is a possible follow-up.
+- **Not chosen:** checking `MaxRetries × MaxDelay` too. Only a run of `Retry-After` waits near `MaxDelay`
+  reaches that sum; the jittered back-off normally stays far below it. It would refuse many more working
+  configurations than the chosen rule does, among them `MaxRetries` 5 with the defaults. Such a run is cut by the
+  total timeout and surfaces as a timeout, which `FinnhubApiException` already reports.
+- **Not exposed:** the attempt timeout. The standard handler requires the circuit breaker's sampling window to
+  be at least twice it, so changing it alone could fail the pipeline's own validation.
+
+The rest of the decision above stands.
 
 ## Follow-ups
 

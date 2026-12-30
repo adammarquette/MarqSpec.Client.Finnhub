@@ -6,7 +6,9 @@
 #
 # It fails (exit 1), with one ::error:: annotation per finding, when:
 #   * the head branch is not `<type>/<id>_<slug>` (`feature/12_export-csv`; `<type>` is feature or bug, as
-#     scripts/claim.sh makes it). A dependabot/ or renovate/ branch is exempt;
+#     scripts/claim.sh makes it). A dependabot/ or renovate/ branch is exempt from this and the body checks; a
+#     claude/ branch, which agent sessions push, from this rule only (the owner's waiver, engineering-standards.md
+#     deviation D7);
 #   * the PR body has no `Closes #N` or `Related to #N` (Fixes and Resolves count too, as board-sweep.sh reads them);
 #   * a commit in the PR carries an `Assisted-by:` trailer and the PR body has no `Assisted-by:` line;
 #   * a commit in the PR is a `fixup!`, `squash!` or `amend!` left unfolded (git rebase --autosquash folds it);
@@ -57,9 +59,12 @@ bodies="$(git log --format=%B "$range" 2>/dev/null)" || die "cannot read the com
 feature_pr=true
 [ "$base_ref" = "$INTEGRATION" ] || feature_pr=false
 case "$head_ref" in dependabot/*|renovate/*) feature_pr=false ;; esac
+# Agent sessions push claude/ branches; the owner waived the name rule for them (deviation D7). The body checks stay.
+branch_rule=$feature_pr
+case "$head_ref" in claude/*) branch_rule=false ;; esac
 
 # 1. The branch name: what claim.sh makes, so a claim is greppable by issue number (pr-workflow.md).
-if $feature_pr && [[ ! "$head_ref" =~ ^(feature|bug)/[0-9]+_[a-z0-9][a-z0-9-]*$ ]]; then
+if $branch_rule && [[ ! "$head_ref" =~ ^(feature|bug)/[0-9]+_[a-z0-9][a-z0-9-]*$ ]]; then
   bad "branch '$head_ref' is not <type>/<id>_<slug> (feature/12_export-csv): claim with bash scripts/claim.sh <N>"
 fi
 

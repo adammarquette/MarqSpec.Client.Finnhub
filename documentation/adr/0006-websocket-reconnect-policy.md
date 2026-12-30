@@ -72,6 +72,14 @@ This library is developed independently, like the ProjectX client: the owner dec
 this repository's concern (gh#46). The trading-copilot items struck through in this record are not work this repository
 owes; a consumer adopts the change in its own repository. The decision above stands.
 
+### Update 2026-12-29
+
+A message now has a size cap, `WebSocketOptions.MaxMessageSize`
+(gh#33). Without one, a server or proxy that
+never ends a message grew the transport's buffer without limit. Past the cap the message is a failed receive, so
+it takes the same backoff and reconnect as any other. The `MessageTooBig` close frame is sent within `CloseTimeout`,
+so a peer that has stopped reading cannot stall the reconnect. The decision above stands.
+
 ## Follow-ups
 
 - ~~trading-copilot: subscribe to `ConnectionStatusChanged` and `ErrorReceived` when it moves to `AddFinnhubClient`.~~
