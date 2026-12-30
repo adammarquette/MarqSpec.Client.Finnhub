@@ -67,6 +67,12 @@ This library is developed independently, like the ProjectX client: the owner dec
 this repository's concern (gh#46). The trading-copilot items struck through in this record are not work this repository
 owes; a consumer adopts the change in its own repository. The decision above stands.
 
+### Update 2026-12-29
+
+The quote stream now takes the host's registered `TimeProvider`
+(gh#33). Before, `AddFinnhubClient` never
+passed one, so a host's clock was ignored. Registering one stays the host's choice.
+
 ## Follow-ups
 
 - ~~trading-copilot: replace the hand wiring with `AddFinnhubClient`.~~

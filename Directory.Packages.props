@@ -42,9 +42,11 @@
     <!--
       ADR-0004: Refit declares the REST endpoints. ADR-0005: the standard resilience handler (Polly) retries
       transient failures, honouring Retry-After. Same pair as MarqSpec.Client.ProjectX.
+      Http.Resilience is a Platform Extensions package: only its latest release is supported, and its
+      net10.0 build depends on the 10.0.x runtime packages, so taking its 11.x keeps consumers on 10.0.x.
     -->
     <PackageVersion Include="Refit" Version="18.2.1" />
-    <PackageVersion Include="Microsoft.Extensions.Http.Resilience" Version="10.11.1" />
+    <PackageVersion Include="Microsoft.Extensions.Http.Resilience" Version="11.1.0" />
   </ItemGroup>
 
   <ItemGroup Label="Test stack">

@@ -26,7 +26,10 @@ internal static class FinnhubResilience
         builder.AddStandardResilienceHandler().Configure((options, services) =>
         {
             RetryOptions retry = services.GetRequiredService<IOptions<FinnhubOptions>>().Value.RetryOptions;
+            TimeProvider clock = services.GetService<TimeProvider>() ?? TimeProvider.System;
 
+            options.TotalRequestTimeout.Timeout = retry.TotalTimeout;
+            options.AttemptTimeout.Timeout = RetryOptions.AttemptTimeout;
             options.Retry.MaxRetryAttempts = retry.MaxRetries;
             options.Retry.Delay = retry.InitialDelay;
             options.Retry.MaxDelay = retry.MaxDelay;
@@ -37,9 +40,9 @@ internal static class FinnhubResilience
             // ShouldRetry can refuse a wait longer than MaxDelay; the built-in reading would bypass both.
             options.Retry.ShouldRetryAfterHeader = false;
             options.Retry.ShouldHandle = args =>
-                ValueTask.FromResult(ShouldRetry(args.Outcome.Exception, args.Outcome.Result, retry.MaxDelay));
+                ValueTask.FromResult(ShouldRetry(args.Outcome.Exception, args.Outcome.Result, retry.MaxDelay, clock));
             options.Retry.DelayGenerator = args =>
-                ValueTask.FromResult(args.Outcome.Result is { } response ? RetryAfterDelay(response) : null);
+                ValueTask.FromResult(args.Outcome.Result is { } response ? RetryAfterDelay(response, clock) : null);
         });
 
         return builder;
@@ -50,7 +53,12 @@ internal static class FinnhubResilience
     /// — unless Finnhub's <c>Retry-After</c> asks for longer than <paramref name="maxDelay"/>, in which case the
     /// response surfaces and the consumer decides whether to wait.
     /// </summary>
-    internal static bool ShouldRetry(Exception? exception, HttpResponseMessage? response, TimeSpan maxDelay)
+    /// <param name="exception">The attempt's exception, if it threw.</param>
+    /// <param name="response">The attempt's response, if one came back.</param>
+    /// <param name="maxDelay">The longest <c>Retry-After</c> worth waiting for.</param>
+    /// <param name="timeProvider">The clock a date-form <c>Retry-After</c> is read against; the system clock if none.</param>
+    internal static bool ShouldRetry(
+        Exception? exception, HttpResponseMessage? response, TimeSpan maxDelay, TimeProvider? timeProvider = null)
     {
         if (exception is not null)
         {
@@ -66,14 +74,18 @@ internal static class FinnhubResilience
         bool transient = response.StatusCode is HttpStatusCode.RequestTimeout or HttpStatusCode.TooManyRequests
             || status >= 500;
 
-        return transient && !(RetryAfterDelay(response) > maxDelay);
+        return transient && !(RetryAfterDelay(response, timeProvider) > maxDelay);
     }
 
     /// <summary>The wait a response's <c>Retry-After</c> asks for, from either form; <c>null</c> when absent or past.</summary>
-    internal static TimeSpan? RetryAfterDelay(HttpResponseMessage response) => RetryAfterDelay(response.Headers.RetryAfter);
+    internal static TimeSpan? RetryAfterDelay(HttpResponseMessage response, TimeProvider? timeProvider = null) =>
+        RetryAfterDelay(response.Headers.RetryAfter, timeProvider);
 
-    /// <summary>The wait a <c>Retry-After</c> value asks for: the delta, or the time left until the date.</summary>
-    internal static TimeSpan? RetryAfterDelay(RetryConditionHeaderValue? retryAfter)
+    /// <summary>
+    /// The wait a <c>Retry-After</c> value asks for: the delta, or the time left until the date by
+    /// <paramref name="timeProvider"/> (the system clock if none).
+    /// </summary>
+    internal static TimeSpan? RetryAfterDelay(RetryConditionHeaderValue? retryAfter, TimeProvider? timeProvider = null)
     {
         if (retryAfter?.Delta is { } delta)
         {
@@ -82,7 +94,7 @@ internal static class FinnhubResilience
 
         if (retryAfter?.Date is { } date)
         {
-            TimeSpan remaining = date - DateTimeOffset.UtcNow;
+            TimeSpan remaining = date - (timeProvider ?? TimeProvider.System).GetUtcNow();
             return remaining > TimeSpan.Zero ? remaining : null;
         }
 

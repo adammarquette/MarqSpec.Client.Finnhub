@@ -103,6 +103,107 @@ public class FinnhubOptionsTests
         retry.MaxRetries.Should().Be(3);
         retry.InitialDelay.Should().Be(TimeSpan.FromSeconds(1));
         retry.MaxDelay.Should().Be(TimeSpan.FromSeconds(10));
+        retry.TotalTimeout.Should().Be(TimeSpan.FromSeconds(30));
+    }
+
+    [Theory]
+    [InlineData(20, 30)]
+    [InlineData(25, 30)]
+    [InlineData(10, 20)]
+    public void Validate_ShouldThrowNamingBothValues_WhenARetryAtTheLongestWaitCannotFitInTheTotalTimeout(
+        int maxDelaySeconds, int totalSeconds)
+    {
+        // gh#31: the first attempt (up to 10 s) plus the longest wait must leave room for a retry, or the total timeout
+        // cuts it short without saying so.
+        FinnhubOptions options = Valid();
+        options.RetryOptions.MaxDelay = TimeSpan.FromSeconds(maxDelaySeconds);
+        options.RetryOptions.TotalTimeout = TimeSpan.FromSeconds(totalSeconds);
+
+        Action act = () => options.Validate();
+
+        act.Should().Throw<InvalidOperationException>()
+            .Which.Message.Should().ContainAll(
+                "MaxDelay", TimeSpan.FromSeconds(maxDelaySeconds).ToString(), "TotalTimeout",
+                TimeSpan.FromSeconds(totalSeconds).ToString());
+    }
+
+    [Fact]
+    public void Validate_ShouldReportTheRule_NotOverflow_WhenMaxDelayIsHuge()
+    {
+        FinnhubOptions options = Valid();
+        options.RetryOptions.MaxDelay = TimeSpan.MaxValue;
+
+        Action act = () => options.Validate();
+
+        act.Should().Throw<InvalidOperationException>().WithMessage("*MaxDelay*TotalTimeout*");
+    }
+
+    [Theory]
+    [InlineData(-1)]
+    [InlineData(0)]
+    [InlineData(5)]
+    public void Validate_ShouldReportTheRule_WhenTheTotalTimeoutIsNoLongerThanOneAttempt(int totalSeconds)
+    {
+        FinnhubOptions options = Valid();
+        options.RetryOptions.TotalTimeout = TimeSpan.FromSeconds(totalSeconds);
+
+        Action act = () => options.Validate();
+
+        act.Should().Throw<InvalidOperationException>().WithMessage("*MaxDelay*TotalTimeout*");
+    }
+
+    [Fact]
+    public void Validate_ShouldReportTheRule_NotOverflow_WhenTheTotalTimeoutIsTheSmallestTimeSpan()
+    {
+        FinnhubOptions options = Valid();
+        options.RetryOptions.TotalTimeout = TimeSpan.MinValue;
+
+        Action act = () => options.Validate();
+
+        act.Should().Throw<InvalidOperationException>().WithMessage("*TotalTimeout*");
+    }
+
+    [Fact]
+    public void Validate_ShouldAllowATotalTimeoutOfExactlyOneDay_AndRefuseOneTickMore()
+    {
+        // One day is the pipeline's own limit and is allowed; the bound is exclusive above it (gh#64).
+        FinnhubOptions atLimit = Valid();
+        atLimit.RetryOptions.TotalTimeout = TimeSpan.FromDays(1);
+        FinnhubOptions overLimit = Valid();
+        overLimit.RetryOptions.TotalTimeout = TimeSpan.FromDays(1) + TimeSpan.FromTicks(1);
+
+        Action allowed = () => atLimit.Validate();
+        Action refused = () => overLimit.Validate();
+
+        allowed.Should().NotThrow();
+        refused.Should().Throw<InvalidOperationException>().WithMessage("*RetryOptions.TotalTimeout*one day*");
+    }
+
+    [Fact]
+    public void Validate_ShouldNameTotalTimeout_WhenItIsLongerThanADay()
+    {
+        // The resilience pipeline refuses a total over one day with a message naming its own option; this names ours.
+        FinnhubOptions options = Valid();
+        options.RetryOptions.TotalTimeout = TimeSpan.FromDays(2);
+
+        Action act = () => options.Validate();
+
+        act.Should().Throw<InvalidOperationException>().WithMessage("*RetryOptions.TotalTimeout*one day*");
+    }
+
+    [Theory]
+    [InlineData(10, 30)]
+    [InlineData(20, 31)]
+    [InlineData(50, 61)]
+    public void Validate_ShouldPass_WhenARetryAtTheLongestWaitFitsInTheTotalTimeout(int maxDelaySeconds, int totalSeconds)
+    {
+        FinnhubOptions options = Valid();
+        options.RetryOptions.MaxDelay = TimeSpan.FromSeconds(maxDelaySeconds);
+        options.RetryOptions.TotalTimeout = TimeSpan.FromSeconds(totalSeconds);
+
+        Action act = () => options.Validate();
+
+        act.Should().NotThrow();
     }
 
     [Theory]
@@ -165,6 +266,13 @@ public class FinnhubOptionsTests
     }
 
     [Fact]
+    public void WebSocket_ShouldDefaultTheMessageCapToOneMebibyte()
+    {
+        // Well above Finnhub's largest trade frame, which batches a few hundred trades at most.
+        new FinnhubOptions().WebSocketOptions.MaxMessageSize.Should().Be(1024 * 1024);
+    }
+
+    [Fact]
     public void WebSocket_ShouldBindFromTheFinnhubSection()
     {
         IConfiguration configuration = new ConfigurationBuilder()
@@ -173,6 +281,7 @@ public class FinnhubOptionsTests
                 ["Finnhub:WebSocketOptions:InitialReconnectDelay"] = "00:00:02",
                 ["Finnhub:WebSocketOptions:MaxReconnectDelay"] = "00:01:00",
                 ["Finnhub:WebSocketOptions:CloseTimeout"] = "00:00:03",
+                ["Finnhub:WebSocketOptions:MaxMessageSize"] = "65536",
             })
             .Build();
         FinnhubOptions options = new();
@@ -182,6 +291,7 @@ public class FinnhubOptionsTests
         options.WebSocketOptions.InitialReconnectDelay.Should().Be(TimeSpan.FromSeconds(2));
         options.WebSocketOptions.MaxReconnectDelay.Should().Be(TimeSpan.FromMinutes(1));
         options.WebSocketOptions.CloseTimeout.Should().Be(TimeSpan.FromSeconds(3));
+        options.WebSocketOptions.MaxMessageSize.Should().Be(65536);
     }
 
     [Theory]
@@ -221,6 +331,19 @@ public class FinnhubOptionsTests
         Action act = () => options.Validate();
 
         act.Should().Throw<InvalidOperationException>().WithMessage("*CloseTimeout*");
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-1)]
+    public void Validate_ShouldThrow_WhenTheMessageCapIsNotPositive(int maxMessageSize)
+    {
+        FinnhubOptions options = Valid();
+        options.WebSocketOptions.MaxMessageSize = maxMessageSize;
+
+        Action act = () => options.Validate();
+
+        act.Should().Throw<InvalidOperationException>().WithMessage("*MaxMessageSize*");
     }
 
     [Fact]

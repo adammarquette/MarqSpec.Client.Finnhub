@@ -31,7 +31,9 @@ public static class ServiceCollectionExtensions
     /// failures (transport faults, timeouts, 408, 429, 5xx) per <see cref="RetryOptions"/> and honours
     /// <c>Retry-After</c> (ADR-0005).</description></item>
     /// <item><description><see cref="IFinnhubQuoteStream"/> is a <b>singleton</b>: one websocket per host, read by
-    /// one consumer that fans trades out.</description></item>
+    /// one consumer that fans trades out. Its backoff and close timeout run on the host's registered
+    /// <see cref="TimeProvider"/> when there is one, else on <see cref="TimeProvider.System"/>; none is registered
+    /// here.</description></item>
     /// </list>
     /// </remarks>
     public static IServiceCollection AddFinnhubClient(this IServiceCollection services, IConfiguration configuration)
@@ -53,10 +55,23 @@ public static class ServiceCollectionExtensions
         services.AddHttpClient<IFinnhubNewsClient, FinnhubNewsClient>().AddFinnhubResilience();
         services.AddHttpClient<IFinnhubMarketDataClient, FinnhubMarketDataClient>().AddFinnhubResilience();
 
-        services.TryAddSingleton<IFinnhubQuoteStream>(sp => new FinnhubQuoteStream(
-            () => new ClientWebSocketTransport(),
-            sp.GetRequiredService<IOptions<FinnhubOptions>>(),
-            sp.GetRequiredService<ILogger<FinnhubQuoteStream>>()));
+        services.TryAddSingleton<IFinnhubQuoteStream>(sp =>
+        {
+            IOptions<FinnhubOptions> options = sp.GetRequiredService<IOptions<FinnhubOptions>>();
+            // A snapshot of the settings validated at start: a later edit to the live options object, even an
+            // invalid one, must not reach a reconnect, where a throwing transport would end the read.
+            WebSocketOptions live = options.Value.WebSocketOptions;
+            WebSocketOptions socketOptions = new()
+            {
+                MaxMessageSize = live.MaxMessageSize,
+                CloseTimeout = live.CloseTimeout,
+            };
+            return new FinnhubQuoteStream(
+                () => new ClientWebSocketTransport(socketOptions),
+                options,
+                sp.GetRequiredService<ILogger<FinnhubQuoteStream>>(),
+                sp.GetService<TimeProvider>());
+        });
 
         return services;
     }

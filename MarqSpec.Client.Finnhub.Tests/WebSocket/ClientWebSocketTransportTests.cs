@@ -1,6 +1,7 @@
 using System.Net.WebSockets;
 using System.Text;
 using FluentAssertions;
+using MarqSpec.Client.Finnhub.Configuration;
 using MarqSpec.Client.Finnhub.WebSocket;
 
 namespace MarqSpec.Client.Finnhub.Tests.WebSocket;
@@ -64,6 +65,148 @@ public class ClientWebSocketTransportTests
         string? frame = await transport.ReceiveAsync(CancellationToken.None);
 
         frame.Should().BeNull();
+    }
+
+    // --- The message cap (gh#33) ---
+
+    [Fact]
+    public async Task ReceiveAsync_ShouldReturnTheMessage_WhenItIsExactlyAtTheCap()
+    {
+        byte[] message = Encoding.UTF8.GetBytes("0123456789abcdef");
+        ScriptedWebSocket socket = new();
+        socket.Enqueue(message[..10], endOfMessage: false);
+        socket.Enqueue(message[10..], endOfMessage: true);
+        using ClientWebSocketTransport transport = new(socket, (_, _) => Task.CompletedTask, maxMessageSize: 16);
+
+        string? frame = await transport.ReceiveAsync(CancellationToken.None);
+
+        frame.Should().Be("0123456789abcdef");
+        socket.Closes.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task ReceiveAsync_ShouldCloseWithMessageTooBig_AndThrow_WhenAMessagePassesTheCap()
+    {
+        // A server, or a broken proxy, that never ends a message would otherwise grow the buffer without limit. The
+        // transport stops reading at the cap, closes with MessageTooBig and throws, which the stream treats as a drop.
+        ScriptedWebSocket socket = new();
+        socket.Enqueue(Encoding.UTF8.GetBytes("secret-payload"), endOfMessage: false);
+        socket.Enqueue(Encoding.UTF8.GetBytes("more-payload"), endOfMessage: false);
+        socket.Enqueue(Encoding.UTF8.GetBytes("never-read"), endOfMessage: true);
+        using ClientWebSocketTransport transport = new(socket, (_, _) => Task.CompletedTask, maxMessageSize: 16);
+
+        Func<Task> receive = () => transport.ReceiveAsync(CancellationToken.None);
+
+        (await receive.Should().ThrowAsync<WebSocketException>())
+            .Which.Message.Should().Contain("16").And.Contain("MaxMessageSize").And.NotContain("payload");
+        socket.Closes.Should().Equal("output:MessageTooBig");
+        socket.PendingReceives.Should().Be(1, "the transport stops reading once the message passes the cap");
+    }
+
+    [Fact]
+    public async Task ReceiveAsync_ShouldStillThrow_WhenTheMessageTooBigCloseFails()
+    {
+        ScriptedWebSocket socket = new() { CloseOutputFailure = new WebSocketException("gone") };
+        socket.Enqueue(new byte[17], endOfMessage: false);
+        using ClientWebSocketTransport transport = new(socket, (_, _) => Task.CompletedTask, maxMessageSize: 16);
+
+        Func<Task> receive = () => transport.ReceiveAsync(CancellationToken.None);
+
+        (await receive.Should().ThrowAsync<WebSocketException>()).Which.Message.Should().Contain("MaxMessageSize");
+    }
+
+    [Fact]
+    public async Task ReceiveAsync_ShouldNeverGrowTheBuffer_PastTheCap_WhenOneChunkIsLargerThanIt()
+    {
+        // The check comes before the write: the gathered message never holds more than the cap, even for a single
+        // chunk larger than it.
+        ScriptedWebSocket socket = new();
+        socket.Enqueue(Encoding.UTF8.GetBytes("0123456789"), endOfMessage: false);
+        socket.Enqueue(new byte[100], endOfMessage: false);
+        using ClientWebSocketTransport transport = new(socket, (_, _) => Task.CompletedTask, maxMessageSize: 16);
+
+        Func<Task> receive = () => transport.ReceiveAsync(CancellationToken.None);
+
+        await receive.Should().ThrowAsync<WebSocketException>();
+        transport.BufferedCount.Should().Be(10, "the over-cap chunk is never written");
+    }
+
+    [Fact]
+    public async Task ReceiveAsync_ShouldStillThrow_WhenTheMessageTooBigCloseNeverCompletes()
+    {
+        // A peer that has stopped reading cannot hold the close frame, and so the reconnect, until the reader cancels.
+        ScriptedWebSocket socket = new() { CloseOutputHangs = true };
+        socket.Enqueue(new byte[17], endOfMessage: false);
+        using ClientWebSocketTransport transport = new(
+            socket, (_, _) => Task.CompletedTask, maxMessageSize: 16, closeTimeout: TimeSpan.FromMilliseconds(50));
+
+        Func<Task> receive = () => transport.ReceiveAsync(CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(10));
+
+        (await receive.Should().ThrowAsync<WebSocketException>()).Which.Message.Should().Contain("MaxMessageSize");
+    }
+
+    [Fact]
+    public async Task ReceiveAsync_ShouldThrowOperationCanceled_WhenTheReaderCancelsDuringTheMessageTooBigClose()
+    {
+        // The close bound must not swallow the reader's own cancellation: the stream ends on it, it doesn't reconnect.
+        ScriptedWebSocket socket = new() { CloseOutputHangs = true };
+        socket.Enqueue(new byte[17], endOfMessage: false);
+        using ClientWebSocketTransport transport = new(
+            socket, (_, _) => Task.CompletedTask, maxMessageSize: 16, closeTimeout: TimeSpan.FromMinutes(5));
+        using CancellationTokenSource reader = new(TimeSpan.FromMilliseconds(50));
+
+        Func<Task> receive = () => transport.ReceiveAsync(reader.Token).WaitAsync(TimeSpan.FromSeconds(10));
+
+        await receive.Should().ThrowAsync<OperationCanceledException>();
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-1)]
+    public void Constructor_ShouldThrow_WhenTheCapIsNotPositive(int maxMessageSize)
+    {
+        Action act = () => _ = new ClientWebSocketTransport(new WebSocketOptions { MaxMessageSize = maxMessageSize });
+
+        act.Should().Throw<ArgumentOutOfRangeException>().WithParameterName("options").WithMessage("*MaxMessageSize*");
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-1)]
+    public void Constructor_ShouldThrow_WhenTheCloseTimeoutIsNotPositive(int milliseconds)
+    {
+        Action act = () => _ = new ClientWebSocketTransport(
+            new WebSocketOptions { CloseTimeout = TimeSpan.FromMilliseconds(milliseconds) });
+
+        act.Should().Throw<ArgumentOutOfRangeException>().WithParameterName("options").WithMessage("*CloseTimeout*");
+    }
+
+    [Fact]
+    public void Constructor_ShouldThrow_WhenTheOptionsAreNull()
+    {
+        Action act = () => _ = new ClientWebSocketTransport(null!);
+
+        act.Should().Throw<ArgumentNullException>().WithParameterName("options");
+    }
+
+    [Fact]
+    public void Constructor_ShouldTakeTheCapAndTheCloseTimeoutFromTheOptions()
+    {
+        using ClientWebSocketTransport transport = new(
+            new WebSocketOptions { MaxMessageSize = 4096, CloseTimeout = TimeSpan.FromSeconds(2) });
+
+        transport.MaxMessageSize.Should().Be(4096);
+        transport.CloseTimeout.Should().Be(TimeSpan.FromSeconds(2));
+    }
+
+    [Fact]
+    public void Constructor_ShouldDefaultTheCapToTheWebSocketOptionsDefault()
+    {
+        using ClientWebSocketTransport transport = new();
+
+        WebSocketOptions defaults = new();
+        transport.MaxMessageSize.Should().Be(defaults.MaxMessageSize);
+        transport.CloseTimeout.Should().Be(defaults.CloseTimeout);
     }
 
     [Fact]
@@ -159,80 +302,5 @@ public class ClientWebSocketTransportTests
         using ClientWebSocketTransport transport = new();
 
         transport.IsOpen.Should().BeFalse();
-    }
-
-    /// <summary>A <see cref="System.Net.WebSockets.WebSocket"/> that plays back scripted receive chunks.</summary>
-    private sealed class ScriptedWebSocket : System.Net.WebSockets.WebSocket
-    {
-        private readonly Queue<Func<ArraySegment<byte>, WebSocketReceiveResult>> _receives = new();
-
-        public List<string> Sent { get; } = [];
-
-        public List<string> Closes { get; } = [];
-
-        public int DisposeCount { get; private set; }
-
-        public Exception? CloseFailure { get; init; }
-
-        public WebSocketState ScriptedState { get; set; } = WebSocketState.Open;
-
-        public override WebSocketState State => ScriptedState;
-
-        public override WebSocketCloseStatus? CloseStatus => null;
-
-        public override string? CloseStatusDescription => null;
-
-        public override string? SubProtocol => null;
-
-        public void Enqueue(byte[] chunk, bool endOfMessage) =>
-            _receives.Enqueue(buffer =>
-            {
-                chunk.CopyTo(buffer.Array!, buffer.Offset);
-                return new WebSocketReceiveResult(chunk.Length, WebSocketMessageType.Text, endOfMessage);
-            });
-
-        public void EnqueueClose() =>
-            _receives.Enqueue(_ => new WebSocketReceiveResult(
-                0, WebSocketMessageType.Close, true, WebSocketCloseStatus.NormalClosure, "bye"));
-
-        public void EnqueueFailure(Exception failure) => _receives.Enqueue(_ => throw failure);
-
-        public override Task<WebSocketReceiveResult> ReceiveAsync(
-            ArraySegment<byte> buffer, CancellationToken cancellationToken) =>
-            Task.FromResult(_receives.Dequeue()(buffer));
-
-        public override Task SendAsync(
-            ArraySegment<byte> buffer, WebSocketMessageType messageType, bool endOfMessage, CancellationToken cancellationToken)
-        {
-            messageType.Should().Be(WebSocketMessageType.Text);
-            endOfMessage.Should().BeTrue();
-            Sent.Add(Encoding.UTF8.GetString(buffer));
-            return Task.CompletedTask;
-        }
-
-        public override Task CloseAsync(
-            WebSocketCloseStatus closeStatus, string? statusDescription, CancellationToken cancellationToken)
-        {
-            if (CloseFailure is not null)
-            {
-                throw CloseFailure;
-            }
-
-            Closes.Add($"close:{closeStatus}");
-            ScriptedState = WebSocketState.Closed;
-            return Task.CompletedTask;
-        }
-
-        public override Task CloseOutputAsync(
-            WebSocketCloseStatus closeStatus, string? statusDescription, CancellationToken cancellationToken)
-        {
-            Closes.Add($"output:{closeStatus}");
-            ScriptedState = WebSocketState.Closed;
-            return Task.CompletedTask;
-        }
-
-        public override void Abort() => ScriptedState = WebSocketState.Aborted;
-
-        public override void Dispose() => DisposeCount++;
     }
 }

@@ -111,6 +111,23 @@ public sealed class FinnhubOptions
                     $"Finnhub {nameof(RetryOptions)}.{nameof(RetryOptions.MaxDelay)} must be at least "
                     + $"{nameof(RetryOptions.InitialDelay)}.");
             }
+
+            if (!RetryAtTheLongestWaitFits(RetryOptions))
+            {
+                errors.Add(
+                    $"Finnhub {nameof(RetryOptions)}.{nameof(RetryOptions.MaxDelay)} ({RetryOptions.MaxDelay}) plus "
+                    + $"the {Configuration.RetryOptions.AttemptTimeout.TotalSeconds:0}-second attempt timeout must be "
+                    + $"less than {nameof(RetryOptions)}.{nameof(RetryOptions.TotalTimeout)} "
+                    + $"({RetryOptions.TotalTimeout}), so that a retry at the longest wait fits. Lower "
+                    + $"{nameof(RetryOptions.MaxDelay)} or raise {nameof(RetryOptions.TotalTimeout)}.");
+            }
+
+            if (RetryOptions.TotalTimeout > Configuration.RetryOptions.MaxTotalTimeout)
+            {
+                errors.Add(
+                    $"Finnhub {nameof(RetryOptions)}.{nameof(RetryOptions.TotalTimeout)} ({RetryOptions.TotalTimeout}) "
+                    + "must be at most one day, the resilience pipeline's limit.");
+            }
         }
 
         if (WebSocketOptions is null)
@@ -136,8 +153,23 @@ public sealed class FinnhubOptions
             {
                 errors.Add($"Finnhub {nameof(WebSocketOptions)}.{nameof(WebSocketOptions.CloseTimeout)} must be positive.");
             }
+
+            if (WebSocketOptions.MaxMessageSize < 1)
+            {
+                errors.Add(
+                    $"Finnhub {nameof(WebSocketOptions)}.{nameof(WebSocketOptions.MaxMessageSize)} must be positive.");
+            }
         }
 
         return errors;
     }
+
+    /// <summary>
+    /// The start-up rule for retries (gh#31, ADR-0005): one attempt, at its full timeout, plus the longest wait must
+    /// be less than the total, so a retry at the longest wait always fits. Compared by subtraction, so an extreme
+    /// value reports this rule rather than overflowing. Kept in one place so the rule is easy to change.
+    /// </summary>
+    private static bool RetryAtTheLongestWaitFits(RetryOptions retry) =>
+        retry.TotalTimeout > Configuration.RetryOptions.AttemptTimeout
+        && retry.MaxDelay < retry.TotalTimeout - Configuration.RetryOptions.AttemptTimeout;
 }

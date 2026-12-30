@@ -23,7 +23,26 @@ public sealed class RetryOptions
     /// wait or to go elsewhere.
     /// </summary>
     /// <remarks>
-    /// Kept under the resilience pipeline's 30-second total timeout so that at least one retry fits inside it.
+    /// One attempt (up to <see cref="AttemptTimeout"/>, 10 seconds) plus this wait must be less than
+    /// <see cref="TotalTimeout"/>, so that at least one retry at the longest wait fits; start-up fails otherwise.
     /// </remarks>
     public TimeSpan MaxDelay { get; set; } = TimeSpan.FromSeconds(10);
+
+    /// <summary>
+    /// The longest a whole call may take, every attempt and wait included; default 30 seconds, the resilience
+    /// pipeline's own default, and at most one day. Past it the call fails with a timeout, however many retries are
+    /// left.
+    /// </summary>
+    /// <remarks>
+    /// Raise it to make room for a larger <see cref="MaxDelay"/>: one attempt plus <see cref="MaxDelay"/> must be
+    /// less than this. It is not checked against <see cref="MaxRetries"/> times <see cref="MaxDelay"/>, which only
+    /// a run of long <c>Retry-After</c> waits reaches; such a run is cut short here and reported as a timeout.
+    /// </remarks>
+    public TimeSpan TotalTimeout { get; set; } = TimeSpan.FromSeconds(30);
+
+    /// <summary>How long one attempt may take: the resilience pipeline's default, 10 seconds. Not configurable.</summary>
+    internal static readonly TimeSpan AttemptTimeout = TimeSpan.FromSeconds(10);
+
+    /// <summary>The longest <see cref="TotalTimeout"/> the resilience pipeline accepts: one day.</summary>
+    internal static readonly TimeSpan MaxTotalTimeout = TimeSpan.FromDays(1);
 }

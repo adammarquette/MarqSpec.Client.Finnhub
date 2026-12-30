@@ -87,6 +87,10 @@ public sealed partial class FinnhubQuoteStream : IFinnhubQuoteStream
 
     private readonly Func<IFinnhubWebSocket> _socketFactory;
     private readonly FinnhubOptions _options;
+
+    // A copy of the reconnect and close settings validated in the constructor. The options object is live, so a
+    // later edit to it, even an invalid one, could otherwise reach a reconnect and end the read (gh#62).
+    private readonly WebSocketOptions _socketOptions;
     private readonly ILogger<FinnhubQuoteStream> _logger;
     private readonly TimeProvider _timeProvider;
     private readonly HashSet<string> _subscribed = new(StringComparer.OrdinalIgnoreCase);
@@ -132,10 +136,24 @@ public sealed partial class FinnhubQuoteStream : IFinnhubQuoteStream
         _timeProvider = timeProvider ?? TimeProvider.System;
 
         _options.Validate();
+        WebSocketOptions socket = _options.WebSocketOptions;
+        _socketOptions = new WebSocketOptions
+        {
+            InitialReconnectDelay = socket.InitialReconnectDelay,
+            MaxReconnectDelay = socket.MaxReconnectDelay,
+            CloseTimeout = socket.CloseTimeout,
+            MaxMessageSize = socket.MaxMessageSize,
+        };
     }
 
     /// <inheritdoc />
     public event EventHandler<FinnhubConnectionStatusChangedEventArgs>? ConnectionStatusChanged;
+
+    /// <summary>The clock the backoff and close timeout run on, for the registration tests.</summary>
+    internal TimeProvider TimeProvider => _timeProvider;
+
+    /// <summary>What builds each connection's transport, for the registration tests.</summary>
+    internal Func<IFinnhubWebSocket> SocketFactory => _socketFactory;
 
     /// <inheritdoc />
     public event EventHandler<FinnhubStreamErrorEventArgs>? ErrorReceived;
@@ -527,7 +545,7 @@ public sealed partial class FinnhubQuoteStream : IFinnhubQuoteStream
 
         try
         {
-            using CancellationTokenSource timeout = new(_options.WebSocketOptions.CloseTimeout, _timeProvider);
+            using CancellationTokenSource timeout = new(_socketOptions.CloseTimeout, _timeProvider);
             await socket.CloseAsync(timeout.Token);
         }
         catch (Exception exception)
@@ -545,7 +563,7 @@ public sealed partial class FinnhubQuoteStream : IFinnhubQuoteStream
     {
         // Doubling from the initial delay, capped. The exponent is bounded so the multiplication cannot overflow.
         double factor = Math.Pow(2, Math.Min(failures - 1, 30));
-        double ticks = Math.Min(_options.WebSocketOptions.InitialReconnectDelay.Ticks * factor, _options.WebSocketOptions.MaxReconnectDelay.Ticks);
+        double ticks = Math.Min(_socketOptions.InitialReconnectDelay.Ticks * factor, _socketOptions.MaxReconnectDelay.Ticks);
         return TimeSpan.FromTicks((long)ticks);
     }
 

@@ -26,7 +26,8 @@ environment variable first, then `Finnhub__ApiKey`, then the section, so it neve
     "WebSocketOptions": {
       "InitialReconnectDelay": "00:00:01",
       "MaxReconnectDelay": "00:00:30",
-      "CloseTimeout": "00:00:05"
+      "CloseTimeout": "00:00:05",
+      "MaxMessageSize": 1048576
     }
   }
 }
@@ -40,7 +41,8 @@ environment variable first, then `Finnhub__ApiKey`, then the section, so it neve
 | `MaxSubscribedSymbols` | `50` | The free tier's cap. Finnhub ignores over-cap subscribes silently, so the client refuses them. |
 | `WebSocketOptions:InitialReconnectDelay` | `00:00:01` | First wait after a drop; doubles per consecutive failure. Must be positive. |
 | `WebSocketOptions:MaxReconnectDelay` | `00:00:30` | The longest wait between reconnects. At least the initial delay. |
-| `WebSocketOptions:CloseTimeout` | `00:00:05` | How long a graceful close waits for the server. Must be positive. |
+| `WebSocketOptions:CloseTimeout` | `00:00:05` | How long a graceful close waits for the server, and how long the `MessageTooBig` close may take to send. Must be positive. |
+| `WebSocketOptions:MaxMessageSize` | `1048576` | The largest message in bytes (1 MiB). A longer one is a drop: the socket closes with `MessageTooBig` and the stream reconnects. Must be positive. A stream built by hand must pass its `WebSocketOptions` to `ClientWebSocketTransport(WebSocketOptions)`, or it gets this default. |
 
 Options are validated when the host starts. A missing key fails start-up with a message naming `FINNHUB_API_KEY`.
 
@@ -60,6 +62,9 @@ This registers:
 | `IFinnhubNewsClient` | transient (typed `HttpClient`) | `/news` market news, `/company-news` per-symbol news |
 | `IFinnhubMarketDataClient` | transient (typed `HttpClient`) | `/quote` snapshot |
 | `IFinnhubQuoteStream` | singleton | trade websocket, one connection per host |
+
+The stream's reconnect backoff and close timeout run on the `TimeProvider` the host registers, if any, and on the
+system clock otherwise. `AddFinnhubClient` registers none.
 
 ## Use
 
@@ -122,7 +127,7 @@ requests and auth failures are never retried.
 ```json
 {
   "Finnhub": {
-    "RetryOptions": { "MaxRetries": 3, "InitialDelay": "00:00:01", "MaxDelay": "00:00:10" }
+    "RetryOptions": { "MaxRetries": 3, "InitialDelay": "00:00:01", "MaxDelay": "00:00:10", "TotalTimeout": "00:00:30" }
   }
 }
 ```
@@ -130,7 +135,10 @@ requests and auth failures are never retried.
 The back-off is exponential with jitter, from `InitialDelay`, capped at `MaxDelay`. `Retry-After` is honoured,
 but a 429 that asks to wait longer than `MaxDelay` is not waited out: it throws `FinnhubRateLimitException` at
 once with that `RetryAfter`, so you decide whether to wait or use another source. Each attempt times out after
-10 seconds and the whole call after 30. A client you construct yourself does not retry.
+10 seconds and the whole call after `TotalTimeout` (30 seconds). One attempt plus `MaxDelay` must be less than
+`TotalTimeout` (at most one day), so a retry at the longest wait always fits; start-up fails naming both values
+otherwise. To allow a longer `MaxDelay`, set `TotalTimeout` above `MaxDelay` plus 10 seconds. A client you
+construct yourself does not retry.
 
 ## Namespaces
 

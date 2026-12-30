@@ -12,6 +12,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-29
+
+### Added
+- `RetryOptions.TotalTimeout` (default 30 s, at most one day), the longest a REST call may take, retries included,
+  which used to be fixed at 30 s (gh#31).
+- `WebSocketOptions.MaxMessageSize` (default 1 MiB), validated on start, and a
+  `ClientWebSocketTransport(WebSocketOptions)` constructor that takes it with `CloseTimeout`. A websocket message
+  past the cap is treated as a drop: the socket closes with `MessageTooBig` (sent within `CloseTimeout`) and the
+  stream reconnects with the usual backoff, reporting the limit but never the payload (gh#33).
+
+### Changed
+- **Breaking:** start-up now fails, naming both values, unless one attempt (10 s) plus `RetryOptions.MaxDelay` is
+  less than `RetryOptions.TotalTimeout`, so that a retry at the longest wait always fits (gh#31). With the default
+  `TotalTimeout` of 30 s, a `MaxDelay` of 20 s or more is refused. Such a setup worked in 0.1.0 when the failing
+  attempt answered quickly, as a 429 usually does, and lost its retry only when that attempt was slow. To keep it,
+  set `TotalTimeout` above `MaxDelay` plus 10 s.
+- `Microsoft.Extensions.Http.Resilience` moves from 10.11.1 to 11.1.0, its latest release and the only one
+  Microsoft supports. Its `net10.0` build depends on the same 10.0.x runtime packages as before, so the package
+  still pulls nothing from .NET 11; the standard pipeline's defaults are unchanged. It brings Polly 8.7.0 (was
+  8.4.2) and one new package, `Microsoft.Extensions.Compliance.Redaction` (gh#66).
+
+### Fixed
+- The quote stream keeps the reconnect and close settings it was built with. An edit to the live
+  `WebSocketOptions` afterwards, even an invalid one, used to reach the next reconnect and could end the read
+  (gh#62).
+- The REST retry policy reads a date-form `Retry-After` against the host's registered `TimeProvider`, or the system
+  clock, instead of always the system clock (gh#31).
+- `AddFinnhubClient` hands the quote stream the host's registered `TimeProvider`, instead of always using the
+  system clock. It still registers none itself (gh#33).
+
 ## [0.1.0] - 2026-12-29
 
 ### Changed
@@ -67,5 +97,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   path a request goes to. This library's endpoints take no route parameters, but the package no longer depends on
   an affected version (gh#49).
 
-[Unreleased]: https://github.com/adammarquette/MarqSpec.Client.Finnhub/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/adammarquette/MarqSpec.Client.Finnhub/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/adammarquette/MarqSpec.Client.Finnhub/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/adammarquette/MarqSpec.Client.Finnhub/releases/tag/v0.1.0
